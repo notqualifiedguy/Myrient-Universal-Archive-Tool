@@ -60,8 +60,11 @@ class UniversalDownloader(ctk.CTk):
 
     def check_storage(self):
         # Prevent disk overflow using shutil
-        _, _, free = shutil.disk_usage(TARGET_ROOT[:3])
-        return (free // (2**30)) > MIN_FREE_SPACE_GB
+        try:
+            _, _, free = shutil.disk_usage(TARGET_ROOT[:3])
+            return (free // (2**30)) > MIN_FREE_SPACE_GB
+        except:
+            return True
 
     def orchestrator(self):
         # Core automation logic
@@ -120,20 +123,29 @@ class UniversalDownloader(ctk.CTk):
     def download_engine(self, url, path, name):
         # Robust stream download with progress updates
         try:
+            # WINDOWS LONG PATH FIX: Prepends \\?\ to absolute path to bypass 260 char limit
+            abs_path = os.path.abspath(path)
+            if os.name == 'nt' and not abs_path.startswith("\\\\?\\"):
+                abs_path = "\\\\?\\" + abs_path
+
             with requests.get(url, stream=True, timeout=60) as r:
                 r.raise_for_status()
                 total = int(r.headers.get('content-length', 0))
                 self.log(f"Starting: {name} ({total/(1024**3):.2f} GB)", "IO")
                 
                 downloaded = 0
-                with open(path, 'wb') as f:
+                # Open with fixed absolute path
+                with open(abs_path, 'wb') as f:
                     for chunk in r.iter_content(chunk_size=1024*1024):
-                        f.write(chunk)
-                        downloaded += len(chunk)
-                        if total > 0:
-                            self.progress_bar.set(downloaded / total)
-                            self.status_label.configure(text=f"Progress: {downloaded/total:.1%}")
+                        if chunk:
+                            f.write(chunk)
+                            downloaded += len(chunk)
+                            if total > 0:
+                                self.progress_bar.set(downloaded / total)
+                                self.status_label.configure(text=f"Progress: {downloaded/total:.1%}")
                 self.log(f"Finished: {name}", "SUCCESS")
+        except PermissionError:
+            self.log(f"Permission denied: {name}. Run as Administrator!", "ERROR")
         except Exception as e:
             self.log(f"Failed {name}: {e}", "RETRY")
 
